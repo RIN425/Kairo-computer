@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+.kairo/cloudflared
+.kairo/*.log
+.kairo/git-credentials

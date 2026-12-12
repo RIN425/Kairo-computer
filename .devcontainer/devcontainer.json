@@ -1,0 +1,14 @@
+{
+  "name": "Kairo's computer",
+  "image": "mcr.microsoft.com/devcontainers/universal:2",
+  "hostRequirements": {
+    "cpus": 2
+  },
+  "postCreateCommand": "bash .kairo/setup.sh",
+  "postStartCommand": "bash .kairo/setup.sh",
+  "customizations": {
+    "codespaces": {
+      "openFiles": []
+    }
+  }
+}
