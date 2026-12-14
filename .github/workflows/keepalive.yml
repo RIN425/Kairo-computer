@@ -1,0 +1,29 @@
+name: keep-kairo-computer-alive
+# Public repo -> GitHub cron runs reliably (private repo schedules were delayed ~16 hours).
+on:
+  workflow_dispatch:
+  schedule:
+    # Every 10 minutes: SSH into the Codespace (resets its 90-min idle timer)
+    # and restart the worker only if it is actually dead.
+    - cron: '*/10 * * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keep-kairo-computer-alive
+  cancel-in-progress: false
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Keep Codespace and worker alive
+        env:
+          CODESPACE_PAT: ${{ secrets.CODESPACE_PAT }}
+          CODESPACE_NAME: ${{ vars.CODESPACE_NAME }}
+          CODESPACE_REPO: RIN425/Kairo-workspace-
+          PUBLISH_REPO: RIN425/Kairo-workspace-
+        run: bash .kairo/keepalive.sh
