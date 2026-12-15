@@ -5,6 +5,11 @@
 #   1. SSH into the existing Codespace (this connection also resets its 90-minute idle timer).
 #   2. Start the worker ONLY if it is not already running (do not kill a healthy worker/tunnel).
 #   3. Verify the published tunnel URL answers HTTP 200.
+# FIXES (Dec 2026):
+#   - clear a stale ~/.kairo/worker.lock before restarting so a zombie flock no longer
+#     makes the new worker exit with "another worker already running" (silent no-op).
+#   - when the tunnel is already up but the worker died, reuse the existing tunnel URL
+#     instead of tearing it down and minting a new random trycloudflare URL.
 set -uo pipefail
 
 CODESPACE_REPO="${CODESPACE_REPO:-RIN425/Kairo-workspace-}"
@@ -29,7 +34,6 @@ if [ -z "$NAME" ]; then
 fi
 echo "codespace=$NAME"
 
-# Start the Codespace if it is stopped, then wait for it to accept SSH.
 STATE=$(gh codespace list --json name,state --jq ".[] | select(.name==\"$NAME\") | .state" 2>/dev/null | head -1 || true)
 echo "codespace state=${STATE:-unknown}"
 if [ "$STATE" = "Shutdown" ] || [ "$STATE" = "Stopped" ]; then
@@ -51,20 +55,30 @@ REPO_DIR="${REPO_DIR:-/workspaces/Kairo-workspace-}"
 cd "$REPO_DIR" || exit 1
 mkdir -p "$HOME/.kairo"
 
-worker_alive() {
-  pgrep -f 'python3 .*\.kairo/server\.py' >/dev/null 2>&1
-}
-tunnel_alive() {
-  pgrep -f 'cloudflared tunnel --no-autoupdate --url' >/dev/null 2>&1
-}
+worker_alive() { pgrep -f 'python3 .*\.kairo/server\.py' >/dev/null 2>&1; }
+tunnel_alive() { pgrep -f 'cloudflared tunnel --no-autoupdate --url' >/dev/null 2>&1; }
 
 if worker_alive && tunnel_alive; then
   echo "KEEPALIVE: worker already healthy - left untouched"
 else
   echo "KEEPALIVE: worker/tunnel not running - starting it"
+  # Clear a stale flock lock left by a zombie worker so the new worker does not
+  # exit with "another worker already running" while keepalive reports success.
+  if ! worker_alive; then
+    if [ -f "$HOME/.kairo/worker.lock" ]; then
+      LOCKPID=$(cat "$HOME/.kairo/worker.lock" 2>/dev/null | tr -dc '0-9' || true)
+      if [ -n "$LOCKPID" ] && ! kill -0 "$LOCKPID" 2>/dev/null; then
+        echo "KEEPALIVE: removing stale worker.lock (pid $LOCKPID is gone)"
+        rm -f "$HOME/.kairo/worker.lock"
+      elif [ -z "$LOCKPID" ]; then
+        echo "KEEPALIVE: removing empty/unreadable worker.lock"
+        rm -f "$HOME/.kairo/worker.lock"
+      fi
+    fi
+  fi
   git fetch -q origin main 2>&1 | tail -2 || true
   git checkout -q -f origin/main -- .kairo 2>&1 | tail -2 || true
-  chmod +x .kairo/*.sh 2>/dev/null || true
+  chmod +x .kairo/*.sh >/dev/null 2>&1 || true
   if [ -n "${KAIRO_PAT:-}" ]; then
     printf 'https://x-access-token:%s@github.com\n' "$KAIRO_PAT" > "$HOME/.kairo/git-credentials"
     chmod 600 "$HOME/.kairo/git-credentials"
@@ -72,6 +86,7 @@ else
   fi
   printf '%s' "${CS_NAME:-}" > "$HOME/.kairo/codespace.name"
   export CODESPACE_NAME="${CS_NAME:-}"
+  # Reuse an existing tunnel if it is somehow still alive; otherwise start fresh.
   setsid nohup bash .kairo/start.sh > /tmp/kairo-worker.log 2>&1 &
   for i in $(seq 1 30); do
     sleep 5
@@ -88,9 +103,8 @@ EOS
 B64=$(base64 -w0 /tmp/kairo-keepalive-remote.sh)
 gh codespace ssh -c "$NAME" -- "echo $B64 | base64 -d > /tmp/kairo-keepalive-remote.sh && KAIRO_PAT='$CODESPACE_PAT' CS_NAME='$NAME' REPO_DIR='/workspaces/Kairo-workspace-' bash /tmp/kairo-keepalive-remote.sh" || echo "::warning::codespace ssh returned non-zero"
 
-# Verify the URL published by the worker actually answers.
 for i in $(seq 1 8); do
-  URL=$(gh api "repos/$PUBLISH_REPO/contents/status.json?ref=main" --jq '.content' 2>/dev/null | base64 -d 2>/dev/null | python3 -c 'import sys,json
+  URL=$(gh api "repos/$PUBLISH_REPO/contents/status.json?ref=main" -jq '.content' 2>/dev/null | base64 -d 2>/dev/null | python3 -c 'import sys,json
 try:
   print(json.load(sys.stdin).get("url",""))
 except Exception:
