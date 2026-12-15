@@ -1,29 +1,7 @@
 name: keep-kairo-computer-alive
 # Public repo -> GitHub cron runs reliably (private repo schedules were delayed ~16 hours).
-on:
-  workflow_dispatch:
-  schedule:
-    # Every 10 minutes: SSH into the Codespace (resets its 90-min idle timer)
-    # and restart the worker only if it is actually dead.
-    - cron: '*/10 * * * *'
-
-permissions:
-  contents: read
-
-concurrency:
-  group: keep-kairo-computer-alive
-  cancel-in-progress: false
-
-jobs:
-  keepalive:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - name: Keep Codespace and worker alive
-        env:
-          CODESPACE_PAT: ${{ secrets.CODESPACE_PAT }}
-          CODESPACE_NAME: ${{ vars.CODESPACE_NAME }}
-          CODESPACE_REPO: RIN425/Kairo-workspace-
-          PUBLISH_REPO: RIN425/Kairo-workspace-
-        run: bash .kairo/keepalive.sh
+# GitHub can silently DROP a schedule on a quiet repo (this happened: only 1 scheduled run
+# ever fired, then 16h of nothing). Mitigation: TWO crons offset by 5 min. If one is
+# dropped, the other still fires every 30 min. Plus manual workflow_dispatch as backstop.
+#
+...[939 more characters not shown again: this step already ran with the full text. Read the file/result again if you need it]
